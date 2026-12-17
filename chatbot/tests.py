@@ -83,7 +83,7 @@ class FollowUpTests(TestCase):
             content_type="application/json",
         )
 
-    @patch("chatbot.rag_pipeline.search_documents")
+    @patch("chatbot.vector_store.search_documents")
     @patch("google.genai.models.Models.generate_content")
     def test_original_follow_up_skips_pdf_and_uses_only_this_chat(self, generate, search):
         search.return_value = [SimpleNamespace(metadata={}, page_content="PDF contents")]
@@ -105,7 +105,7 @@ class FollowUpTests(TestCase):
         self.ask("Explain it without the PDF")
         self.assertNotIn("previous_question", json.loads(generate.call_args.kwargs["contents"]))
 
-    @patch("chatbot.rag_pipeline.search_documents")
+    @patch("chatbot.vector_store.search_documents")
     @patch("google.genai.models.Models.generate_content")
     def test_failures_are_distinguishable(self, generate, search):
         search.side_effect = TimeoutError("private detail")
@@ -169,3 +169,57 @@ class FollowUpTests(TestCase):
         self.assertEqual(response.status_code, 429)
         self.assertNotIn("private detail", response.json()["error"])
         generate.assert_called_once()
+
+    @patch("chatbot.vector_store.search_documents")
+    @patch("google.genai.models.Models.generate_content")
+    def test_create_analogy_recovers_from_timeout(self, generate, search):
+        import httpx
+        from chatbot.models import ChatMessage
+
+        search.return_value = [SimpleNamespace(metadata={}, page_content="School roster")]
+        generate.return_value = SimpleNamespace(
+            candidates=[], text='{"answer":"Add a student.","source_ids":[1]}',
+        )
+        first = self.ask("what is create operation in django")
+        session_id = first.json()["session_id"]
+        previous = "ok explain the create operation of django with an anology"
+        self.assertEqual(self.ask(previous, session_id).status_code, 200)
+
+        generate.reset_mock()
+        generate.side_effect = [
+            httpx.ReadTimeout("slow response"),
+            SimpleNamespace(candidates=[], text="Imagine opening a new library account."),
+        ]
+        # Simulate the first attempt using its entire 18s, then a 1s backoff.
+        with patch("chatbot.rag_pipeline.time") as clock, patch(
+            "chatbot.rag_pipeline.REQUEST_TIMEOUT_MS", 40000
+        ):
+            clock.monotonic.side_effect = [0, 0, 0, 0, 0, 0, 18, 19, 23]
+            response = self.ask("use your own analogy not from the document", session_id)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn("library", response.json()["answer"])
+        self.assertEqual(response.json()["sources"], [])
+        self.assertEqual(search.call_count, 2)
+        self.assertEqual(ChatMessage.objects.filter(session_id=session_id).count(), 6)
+        self.assertEqual(generate.call_count, 2)
+        first_call, retry = generate.call_args_list
+        self.assertEqual(first_call.kwargs["config"].http_options.timeout, 18000)
+        self.assertEqual(retry.kwargs["config"].http_options.timeout, 21000)
+        self.assertEqual(first_call.kwargs["contents"], retry.kwargs["contents"])
+        self.assertEqual(json.loads(retry.kwargs["contents"]), {
+            "question": "use your own analogy not from the document",
+            "previous_question": previous,
+            "excerpts": [],
+        })
+
+    @patch("chatbot.rag_pipeline.time.sleep")
+    @patch("google.genai.models.Models.generate_content")
+    def test_persistent_generation_timeouts_stop_after_two_attempts(self, generate, sleep):
+        from google.genai.errors import ServerError
+
+        generate.side_effect = [ServerError(504, {"error": {"message": "busy"}}), TimeoutError()]
+        response = self.ask("Use your own analogy")
+        self.assertEqual(response.status_code, 504)
+        self.assertIn("Gemini generation timed out", response.json()["error"])
+        self.assertEqual(generate.call_count, 2)
+        sleep.assert_called_once_with(1)

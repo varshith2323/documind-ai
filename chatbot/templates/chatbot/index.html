@@ -1381,7 +1381,8 @@
 
         const loadingBubble = appendMessage("Gemini 4 Hydrogen is generating an answer...", "assistant");
         const controller = new AbortController();
-        const deadline = setTimeout(() => controller.abort(), 60000);
+        // Allow for document search, both generation attempts and network overhead.
+        const deadline = setTimeout(() => controller.abort(), 75000);
         const slowNotice = setTimeout(() => {
             loadingBubble.querySelector(".message-bubble").textContent = "Still working on your answer…";
         }, 15000);
