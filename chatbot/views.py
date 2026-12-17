@@ -317,72 +317,51 @@ def ask_question(request):
     """Generate an answer with optional PDF citations and save the conversation."""
     try:
         data = json.loads(request.body)
-        question = data.get("question", "").strip()
-        session_id = data.get("session_id")
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid request data."}, status=400)
+    question = data.get("question") if isinstance(data, dict) else None
+    if not isinstance(question, str) or not question.strip():
+        return JsonResponse({"error": "Please enter a question."}, status=400)
+    question = question.strip()
 
-        if not question:
-            return JsonResponse(
-                {"error": "Please enter a question."},
-                status=400,
-            )
-
-        # Get or create active chat session
-        session = _get_or_create_session(request, session_id=session_id)
-
-        # Auto-title conversation if default
+    stage = "Opening the conversation"
+    try:
+        session = _get_or_create_session(request, session_id=data.get("session_id"))
         if session.title in ["New Conversation", "New Chat"]:
-            # Truncate cleanly for title
-            new_title = question[:40].strip()
-            if len(question) > 40:
-                new_title += "..."
-            session.title = new_title
+            session.title = question[:40] + ("..." if len(question) > 40 else "")
             session.save(update_fields=["title", "updated_at"])
 
-        # Record user message in DB
-        ChatMessage.objects.create(
-            session=session,
-            sender="user",
-            text=question,
-        )
+        # Only use the previous completed turn from this authorized conversation.
+        last_answer = session.messages.filter(sender="assistant").order_by("-id").first()
+        previous_question = None
+        if last_answer:
+            previous_question = session.messages.filter(
+                sender="user", id__lt=last_answer.id,
+            ).order_by("-id").values_list("text", flat=True).first()
 
-        # Run RAG retrieval & generation
-        from chatbot.rag_pipeline import generate_answer
+        stage = "Starting the answer service"
+        from chatbot.rag_pipeline import AnswerError, generate_answer
 
-        result = generate_answer(question)
+        try:
+            result = generate_answer(question, previous_question)
+        except AnswerError as error:
+            logger.warning("Chat request failed (%d) %s", error.status, error)
+            return JsonResponse({"error": str(error)}, status=error.status)
 
-        # Record assistant response in DB
-        ChatMessage.objects.create(
-            session=session,
-            sender="assistant",
-            text=result["answer"],
-            sources=result.get("sources", []),
-        )
-
+        stage = "Saving the conversation"
+        ChatMessage.objects.bulk_create([
+            ChatMessage(session=session, sender="user", text=question),
+            ChatMessage(session=session, sender="assistant", text=result["answer"],
+                        sources=result["sources"]),
+        ])
         return JsonResponse({
-            "answer": result["answer"],
-            "sources": result.get("sources", []),
+            **result,
             "session_id": session.id,
             "session_title": session.title,
         })
-
-    except json.JSONDecodeError:
-        return JsonResponse(
-            {"error": "Invalid request data."},
-            status=400,
-        )
-
-    except Exception as e:
-        code = getattr(e, "code", None)
-        logger.error("Answer generation failed (%s, code %s)", type(e).__name__, code)
-        if isinstance(e, TimeoutError) or "timeout" in str(e).lower():
-            return JsonResponse({"error": "Gemini took too long to respond. Please try again."}, status=504)
-        if code == 429 or "RESOURCE_EXHAUSTED" in str(e):
-            return JsonResponse({"error": "Gemini rate limit reached. Try again later."}, status=429)
-        if code in (401, 403, 404) or "API_KEY_INVALID" in str(e):
-            message = "Check the Gemini API key and its access to Gemini 4 Hydrogen and embeddings."
-        else:
-            message = "Unable to generate an answer. Please try again."
-        return JsonResponse({"error": message}, status=502)
+    except Exception as exc:
+        logger.error("%s failed (%s)", stage, type(exc).__name__)
+        return JsonResponse({"error": f"{stage} failed. Check the server logs."}, status=500)
 
 
 @require_POST

@@ -1,10 +1,11 @@
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.conf import settings
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 
 
 class DeploymentTests(TestCase):
@@ -59,7 +60,7 @@ class DeploymentTests(TestCase):
 
     @patch("google.genai.models.Models.generate_content")
     def test_general_question_without_upload(self, generate):
-        generate.return_value.text = '{"answer": "Light scatters in the air.", "source_ids": [1]}'
+        generate.return_value.text = "Light scatters in the air."
         with tempfile.TemporaryDirectory() as tmp, self.settings(
             GEMINI_API_KEY="test-only", CHROMA_DIR=Path(tmp) / "new-index",
         ):
@@ -72,3 +73,99 @@ class DeploymentTests(TestCase):
         generate.assert_called_once()
         self.assertEqual(generate.call_args.kwargs["model"], "gemini-4-hydrogen")
         self.assertEqual(json.loads(generate.call_args.kwargs["contents"])["excerpts"], [])
+
+
+@override_settings(GEMINI_API_KEY="test-only")
+class FollowUpTests(TestCase):
+    def ask(self, question, session_id=None):
+        return self.client.post(
+            "/ask/", {"question": question, "session_id": session_id},
+            content_type="application/json",
+        )
+
+    @patch("chatbot.rag_pipeline.search_documents")
+    @patch("google.genai.models.Models.generate_content")
+    def test_original_follow_up_skips_pdf_and_uses_only_this_chat(self, generate, search):
+        search.return_value = [SimpleNamespace(metadata={}, page_content="PDF contents")]
+        generate.return_value.text = '{"answer":"A template renders HTML.","source_ids":[1]}'
+        first = self.ask("Explain Django templates.")
+        self.assertEqual(first.status_code, 200, first.content)
+        generate.return_value.text = "Imagine a restaurant chalkboard."
+        second = self.ask("Create an anology of your own, not from the document",
+                          first.json()["session_id"])
+        self.assertEqual(second.status_code, 200, second.content)
+        self.assertEqual(second.json()["answer"], generate.return_value.text)
+        self.assertEqual(second.json()["sources"], [])
+        search.assert_called_once()
+        args = generate.call_args.kwargs
+        payload = json.loads(args["contents"])
+        self.assertEqual(payload["previous_question"], "Explain Django templates.")
+        self.assertEqual(payload["excerpts"], [])
+        self.assertEqual(args["config"].response_mime_type, "text/plain")
+        self.ask("Explain it without the PDF")
+        self.assertNotIn("previous_question", json.loads(generate.call_args.kwargs["contents"]))
+
+    @patch("chatbot.rag_pipeline.search_documents")
+    @patch("google.genai.models.Models.generate_content")
+    def test_failures_are_distinguishable(self, generate, search):
+        search.side_effect = TimeoutError("private detail")
+        response = self.ask("Find the template")
+        self.assertEqual(response.status_code, 504)
+        self.assertIn("Document search", response.json()["error"])
+        self.assertNotIn("private detail", response.json()["error"])
+        generate.assert_not_called()
+        search.side_effect = None
+        search.return_value = [SimpleNamespace(metadata={}, page_content="sample")]
+        generate.return_value = SimpleNamespace(candidates=[], text='{"answer": "partial')
+        response = self.ask("Explain this document")
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("citation", response.json()["error"])
+        generate.return_value = SimpleNamespace(
+            candidates=[SimpleNamespace(finish_reason="MAX_TOKENS")], text="",
+        )
+        self.assertIn("limit", self.ask("Explain the file").json()["error"])
+
+    @patch("google.genai.models.Models.embed_content")
+    def test_query_timeout_reaches_sdk(self, embed):
+        from chatbot.vector_store import get_embeddings
+
+        embed.return_value = SimpleNamespace(embeddings=[SimpleNamespace(values=[1.0, 0.0])])
+        self.assertEqual(get_embeddings().embed_query("question"), [1.0, 0.0])
+        config = embed.call_args.kwargs["config"]
+        self.assertEqual(config.task_type, "RETRIEVAL_QUERY")
+        self.assertEqual(config.http_options.timeout, 15000)
+
+    @patch("chatbot.rag_pipeline.time.sleep")
+    @patch("google.genai.models.Models.generate_content")
+    def test_temporary_gemini_failure_retries_once(self, generate, sleep):
+        from google.genai.errors import ServerError
+        from chatbot.models import ChatMessage
+
+        unavailable = ServerError(503, {"error": {"message": "busy"}})
+        generate.side_effect = [
+            unavailable, SimpleNamespace(candidates=[], text="An original analogy.")
+        ]
+        response = self.ask("Explain templates without the PDF")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["answer"], "An original analogy.")
+        self.assertEqual(generate.call_count, 2)
+        sleep.assert_called_once_with(1)
+        self.assertEqual(ChatMessage.objects.count(), 2)
+
+        generate.reset_mock()
+        generate.side_effect = unavailable
+        response = self.ask("Explain it without the document", response.json()["session_id"])
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("temporarily unavailable", response.json()["error"])
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(ChatMessage.objects.count(), 2)
+
+    @patch("google.genai.models.Models.generate_content")
+    def test_quota_failure_is_not_retried(self, generate):
+        from google.genai.errors import ClientError
+
+        generate.side_effect = ClientError(429, {"error": {"message": "private detail"}})
+        response = self.ask("Explain templates without the PDF")
+        self.assertEqual(response.status_code, 429)
+        self.assertNotIn("private detail", response.json()["error"])
+        generate.assert_called_once()

@@ -2,6 +2,7 @@ import time
 import uuid
 
 from django.conf import settings
+from google.genai import types
 from langchain_chroma import Chroma
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
@@ -14,12 +15,28 @@ def get_api_key():
     return settings.GEMINI_API_KEY
 
 
+class DocumentEmbeddings(GoogleGenerativeAIEmbeddings):
+    def embed_query(self, text):
+        # The installed LangChain wrapper ignores request_options. Send the
+        # query deadline directly to the SDK and preserve its API error codes.
+        result = self.client.models.embed_content(
+            model=self.model,
+            contents=text,
+            config=types.EmbedContentConfig(
+                task_type="RETRIEVAL_QUERY",
+                http_options=types.HttpOptions(
+                    timeout=15000, retry_options=types.HttpRetryOptions(attempts=1),
+                ),
+            ),
+        )
+        return list(result.embeddings[0].values)
+
+
 def get_embeddings():
     """Create the Gemini embedding model."""
-    return GoogleGenerativeAIEmbeddings(
+    return DocumentEmbeddings(
         model="gemini-embedding-001",
         google_api_key=get_api_key(),
-        request_options={"timeout": 15000},
     )
 
 

@@ -1380,14 +1380,17 @@
         btnSend.textContent = "Thinking...";
 
         const loadingBubble = appendMessage("Gemini 4 Hydrogen is generating an answer...", "assistant");
-        const timeoutId = setTimeout(() => {
-            loadingBubble.textContent = "This is taking longer than expected. Please try again.";
+        const controller = new AbortController();
+        const deadline = setTimeout(() => controller.abort(), 60000);
+        const slowNotice = setTimeout(() => {
+            loadingBubble.querySelector(".message-bubble").textContent = "Still working on your answer…";
         }, 15000);
         scrollToBottom();
 
         try {
             const res = await fetch("/ask/", {
                 method: "POST",
+                signal: controller.signal,
                 headers: {
                     "Content-Type": "application/json",
                     "X-CSRFToken": getCsrfToken()
@@ -1400,24 +1403,26 @@
 
             const data = await parseJsonResponse(res);
             loadingBubble.remove();
-            clearTimeout(timeoutId);
 
             if (!res.ok) throw new Error(data.error || "Unable to generate answer.");
 
+            appendMessage(data.answer, "assistant", data.sources);
             // Update session tracking
             if (data.session_id) {
                 currentSessionId = data.session_id;
                 activeChatTitle.textContent = data.session_title || "Conversation";
-                await loadChatSessions();
+                loadChatSessions();
             }
-
-            appendMessage(data.answer, "assistant", data.sources);
 
         } catch (err) {
             loadingBubble.remove();
-            clearTimeout(timeoutId);
-            appendMessage(`Error: ${err.message}`, "assistant");
+            const message = err.name === "AbortError"
+                ? "The server took over a minute. Check the chat history before retrying."
+                : err.message;
+            appendMessage(`Error: ${message}`, "assistant");
         } finally {
+            clearTimeout(deadline);
+            clearTimeout(slowNotice);
             answerRequestInFlight = false;
             btnSend.disabled = false;
             btnSend.textContent = "Ask";
