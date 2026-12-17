@@ -100,6 +100,10 @@ def create_vector_store(chunks, source_name="unknown", file_hash=None):
 
 def search_documents(question, k=3):
     """Retrieve relevant chunks with adaptive relevance filtering and deduplication."""
+    # Skip the embedding request on a fresh deployment.
+    if not settings.CHROMA_DIR.exists():
+        return []
+
     embeddings = get_embeddings()
 
     vector_store = Chroma(
@@ -107,6 +111,9 @@ def search_documents(question, k=3):
         embedding_function=embeddings,
         persist_directory=str(settings.CHROMA_DIR),
     )
+
+    if not vector_store.get(limit=1, include=[])["ids"]:
+        return []
 
     # Search with relevance scores, asking for extra candidates to allow filtering
     candidate_k = max(k * 2, 6)

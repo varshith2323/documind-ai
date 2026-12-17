@@ -1,3 +1,4 @@
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -23,11 +24,13 @@ class DeploymentTests(TestCase):
             CHROMA_DIR=Path(tmp) / "chroma_db",
             GEMINI_API_KEY="test-only",
         ), patch("chatbot.vector_store.get_embeddings") as embeddings, patch(
-            "chatbot.rag_pipeline.ChatGoogleGenerativeAI"
+            "google.genai.models.Models.generate_content"
         ) as chat:
             embeddings.return_value.embed_documents.side_effect = lambda texts: [[1.0, 0.0]] * len(texts)
             embeddings.return_value.embed_query.return_value = [1.0, 0.0]
-            chat.return_value.invoke.return_value.content = "Sample answer.\nUSED_SOURCES: 1"
+            chat.return_value.text = json.dumps({
+                "answer": "Sample answer.", "source_ids": [1, 1, 0, 7, True, "2"],
+            })
 
             self.assertEqual(client.get("/").status_code, 200)
             headers = {
@@ -48,4 +51,24 @@ class DeploymentTests(TestCase):
             )
             self.assertEqual(answer.status_code, 200, answer.content)
             self.assertEqual(answer.json()["answer"], "Sample answer.")
+            self.assertEqual(len(answer.json()["sources"]), 1)
             self.assertEqual(answer.json()["sources"][0]["document"], "sample_handbook.pdf")
+            request = chat.call_args.kwargs
+            self.assertEqual(request["model"], "gemini-4-hydrogen")
+            self.assertTrue(json.loads(request["contents"])["excerpts"][0]["text"])
+
+    @patch("google.genai.models.Models.generate_content")
+    def test_general_question_without_upload(self, generate):
+        generate.return_value.text = '{"answer": "Light scatters in the air.", "source_ids": [1]}'
+        with tempfile.TemporaryDirectory() as tmp, self.settings(
+            GEMINI_API_KEY="test-only", CHROMA_DIR=Path(tmp) / "new-index",
+        ):
+            response = self.client.post(
+                "/ask/", {"question": "Why is the sky blue?"}, content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["answer"], "Light scatters in the air.")
+        self.assertEqual(response.json()["sources"], [])
+        generate.assert_called_once()
+        self.assertEqual(generate.call_args.kwargs["model"], "gemini-4-hydrogen")
+        self.assertEqual(json.loads(generate.call_args.kwargs["contents"])["excerpts"], [])

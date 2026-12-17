@@ -314,7 +314,7 @@ def list_documents(request):
 
 @require_POST
 def ask_question(request):
-    """Receive a question, save to chat history, and return grounded RAG answer."""
+    """Generate an answer with optional PDF citations and save the conversation."""
     try:
         data = json.loads(request.body)
         question = data.get("question", "").strip()
@@ -372,20 +372,15 @@ def ask_question(request):
         )
 
     except Exception as e:
-        logger.exception("Question answering failed: %s", e)
-        err_msg = str(e)
-        if "RESOURCE_EXHAUSTED" in err_msg or "429" in err_msg:
-            user_msg = "Gemini API rate limit reached. Please wait a minute and try again."
-        elif "GEMINI_API_KEY" in err_msg or "GOOGLE_API_KEY" in err_msg:
-            user_msg = err_msg
-        elif "API_KEY_INVALID" in err_msg or "INVALID_ARGUMENT" in err_msg or "400" in err_msg:
-            user_msg = f"Gemini API key is invalid or rejected by Google: {err_msg}"
+        code = getattr(e, "code", None)
+        logger.error("Answer generation failed (%s, code %s)", type(e).__name__, code)
+        if code == 429 or "RESOURCE_EXHAUSTED" in str(e):
+            return JsonResponse({"error": "Gemini rate limit reached. Try again later."}, status=429)
+        if code in (401, 403, 404) or "API_KEY_INVALID" in str(e):
+            message = "Check the Gemini API key and its access to Gemini 4 Hydrogen and embeddings."
         else:
-            user_msg = f"Unable to generate an answer: {err_msg}"
-        return JsonResponse(
-            {"error": user_msg},
-            status=500,
-        )
+            message = "Unable to generate an answer. Please try again."
+        return JsonResponse({"error": message}, status=502)
 
 
 @require_POST

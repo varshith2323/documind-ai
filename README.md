@@ -3,7 +3,7 @@
 > **Intelligent, Grounded Document Question-Answering & Assistant Platform**  
 > Built with **Django**, **LangChain**, **Chroma Vector Store**, and **Google Gemini AI**.
 
-DocuMind AI allows teams and individuals to upload company handbooks, contracts, policies, and research documents, then ask questions in natural language and receive strictly grounded, verifiable answers with exact page citations and excerpts.
+DocuMind AI allows teams and individuals to upload company handbooks, contracts, policies, and research documents, then ask Gemini 4 Hydrogen questions about them. You can also ask general questions without uploading a file.
 
 ---
 
@@ -16,11 +16,11 @@ DocuMind AI allows teams and individuals to upload company handbooks, contracts,
   - SHA-256 fingerprinting to prevent redundant indexing of duplicate documents.
   - Sidebar Knowledge Base listing all indexed documents with file size and chunk counts.
 
-- **Strictly Grounded RAG (Retrieval-Augmented Generation)**:
+- **Gemini 4 Hydrogen with optional document retrieval**:
   - Vector embeddings powered by Google Gemini (`gemini-embedding-001`) stored in ChromaDB.
   - **Adaptive Relevance Filtering**: Prunes chunks with low confidence or dynamic score drops, preventing irrelevant sections from polluting answers.
   - **Source Attribution & Deduplication**: Only the exact sources directly cited by the model are displayed, eliminating duplicate or unreferenced citations.
-  - Anti-hallucination instructions: If the document doesn't contain the answer, the assistant clearly states it rather than inventing information.
+  - The Google Gen AI SDK sends each question and up to five matching passages to `gemini-4-hydrogen`. It can answer from general knowledge when no passage matches. The prompt asks it to distinguish general guidance from document-specific claims.
 
 - **User Authentication**:
   - User registration, login, and logout powered by Django's secure authentication system.
@@ -192,7 +192,7 @@ with simulated Gemini responses.
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/` | Main single-page application UI |
-| `POST` | `/ask/` | Submit a question and receive grounded RAG answer |
+| `POST` | `/ask/` | Generate an answer with optional PDF citations |
 | `POST` | `/upload/` | Upload and index a new PDF document |
 | `GET` | `/api/user/` | Check current user authentication status |
 | `POST` | `/api/register/` | Register a new user account |
@@ -209,7 +209,7 @@ with simulated Gemini responses.
 ## 🔒 Security & Best Practices
 
 - **CSRF Protection**: All `POST` / `DELETE` requests require the standard Django `X-CSRFToken` header.
-- **Strict Grounding**: The LLM system prompt forces strict reliance on retrieved context with negative-fallback handling to prevent hallucinated answers.
+- **Check citations**. The server builds source cards from retrieved passages. Review the original PDF before relying on model-generated claims.
 - **Safe Uploads**: Uploaded files are renamed using unique UUID prefixes to prevent filename collision or path traversal vulnerabilities.
 - **Size Limits**: PDF uploads are capped at 10 MB per document.
 

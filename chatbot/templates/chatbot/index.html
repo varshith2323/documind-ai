@@ -880,8 +880,8 @@
             <div class="chat-content-max" id="chat-messages">
                 <!-- Welcome hero if empty -->
                 <div class="welcome-hero" id="welcome-hero">
-                    <h1>Answers directly from your documents.</h1>
-                    <p>Upload your company handbook, policies, or contracts. Ask questions and get precise, grounded answers with exact source citations.</p>
+                    <h1>Ask Gemini 4 Hydrogen.</h1>
+                    <p>Ask a general question or upload a PDF for answers with page references.</p>
                     <div class="suggestion-chips">
                         <button class="chip" data-q="What is the annual leave policy?">What is the annual leave policy?</button>
                         <button class="chip" data-q="What are the remote work rules?">What are the remote work rules?</button>
@@ -895,11 +895,11 @@
         <footer class="composer-wrapper">
             <div class="composer-inner">
                 <form class="composer-form" id="question-form">
-                    <input type="text" id="question-input" placeholder="Ask a question about your indexed documents..." autocomplete="off" required>
+                    <input type="text" id="question-input" placeholder="Ask Gemini a question or ask about a PDF..." autocomplete="off" required>
                     <button class="btn-send" type="submit" id="btn-send">Ask</button>
                 </form>
                 <div class="composer-footer">
-                    DocuMind AI answers strictly using indexed context with verified source excerpts.
+                    Gemini can use general knowledge. Source cards show the PDF passages cited in an answer.
                 </div>
             </div>
         </footer>
@@ -1376,7 +1376,7 @@
         btnSend.disabled = true;
         btnSend.textContent = "Thinking...";
 
-        const loadingBubble = appendMessage("Searching indexed documents and grounding answer...", "assistant");
+        const loadingBubble = appendMessage("Gemini 4 Hydrogen is generating an answer...", "assistant");
         scrollToBottom();
 
         try {
