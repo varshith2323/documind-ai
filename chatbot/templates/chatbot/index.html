@@ -1008,6 +1008,7 @@
     const tabRegister = document.getElementById("tab-register");
     const formLogin = document.getElementById("form-login");
     const formRegister = document.getElementById("form-register");
+    let answerRequestInFlight = false;
 
     // Initialize application
     async function init() {
@@ -1370,6 +1371,8 @@
     });
 
     async function askQuestion(question) {
+        if (answerRequestInFlight) return;
+        answerRequestInFlight = true;
         welcomeHero.style.display = "none";
         appendMessage(question, "user");
         questionInput.value = "";
@@ -1377,6 +1380,9 @@
         btnSend.textContent = "Thinking...";
 
         const loadingBubble = appendMessage("Gemini 4 Hydrogen is generating an answer...", "assistant");
+        const timeoutId = setTimeout(() => {
+            loadingBubble.textContent = "This is taking longer than expected. Please try again.";
+        }, 15000);
         scrollToBottom();
 
         try {
@@ -1394,6 +1400,7 @@
 
             const data = await parseJsonResponse(res);
             loadingBubble.remove();
+            clearTimeout(timeoutId);
 
             if (!res.ok) throw new Error(data.error || "Unable to generate answer.");
 
@@ -1408,8 +1415,10 @@
 
         } catch (err) {
             loadingBubble.remove();
+            clearTimeout(timeoutId);
             appendMessage(`Error: ${err.message}`, "assistant");
         } finally {
+            answerRequestInFlight = false;
             btnSend.disabled = false;
             btnSend.textContent = "Ask";
             questionInput.focus();

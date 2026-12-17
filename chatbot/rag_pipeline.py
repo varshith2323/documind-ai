@@ -1,11 +1,16 @@
 import json
+import logging
+import os
+import time
 
 from google import genai
 from google.genai import types
 
 from chatbot.vector_store import get_api_key, search_documents
 
+logger = logging.getLogger(__name__)
 MODEL = "gemini-4-hydrogen"
+REQUEST_TIMEOUT_MS = int(os.getenv("GEMINI_REQUEST_TIMEOUT_MS", "30000"))
 
 INSTRUCTIONS = """You are DocuMind AI. Answer in your own words using plain text.
 Explain concepts and give examples when helpful. The input contains a question
@@ -33,6 +38,7 @@ ANSWER_SCHEMA = {
 
 def generate_answer(question):
     """Generate an answer with optional supporting evidence from Chroma."""
+    started = time.monotonic()
     excerpts = [
         {
             "id": index,
@@ -42,18 +48,28 @@ def generate_answer(question):
         }
         for index, doc in enumerate(search_documents(question, k=5), start=1)
     ]
+    logger.info("Hydrogen retrieval completed in %.2fs with %d excerpts",
+                time.monotonic() - started, len(excerpts))
 
-    with genai.Client(api_key=get_api_key()) as client:
+    # Keep a slow or unavailable upstream model from leaving the browser waiting
+    # forever. The timeout is configurable for a slower production plan.
+    with genai.Client(
+        api_key=get_api_key(),
+        http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
+    ) as client:
         response = client.models.generate_content(
             model=MODEL,
             contents=json.dumps({"question": question, "excerpts": excerpts}, ensure_ascii=False),
             config=types.GenerateContentConfig(
                 system_instruction=INSTRUCTIONS,
                 thinking_config=types.ThinkingConfig(thinking_level="LOW"),
+                max_output_tokens=1024,
                 response_mime_type="application/json",
                 response_json_schema=ANSWER_SCHEMA,
             ),
         )
+    logger.info("Hydrogen generation completed in %.2fs",
+                time.monotonic() - started)
 
     try:
         result = json.loads(response.text or "")

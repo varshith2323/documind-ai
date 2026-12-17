@@ -374,6 +374,8 @@ def ask_question(request):
     except Exception as e:
         code = getattr(e, "code", None)
         logger.error("Answer generation failed (%s, code %s)", type(e).__name__, code)
+        if isinstance(e, TimeoutError) or "timeout" in str(e).lower():
+            return JsonResponse({"error": "Gemini took too long to respond. Please try again."}, status=504)
         if code == 429 or "RESOURCE_EXHAUSTED" in str(e):
             return JsonResponse({"error": "Gemini rate limit reached. Try again later."}, status=429)
         if code in (401, 403, 404) or "API_KEY_INVALID" in str(e):

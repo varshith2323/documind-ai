@@ -19,6 +19,7 @@ def get_embeddings():
     return GoogleGenerativeAIEmbeddings(
         model="gemini-embedding-001",
         google_api_key=get_api_key(),
+        request_options={"timeout": 15000},
     )
 
 
@@ -116,7 +117,7 @@ def search_documents(question, k=3):
         return []
 
     # Search with relevance scores, asking for extra candidates to allow filtering
-    candidate_k = max(k * 2, 6)
+    candidate_k = max(k * 2, 4)
     results = vector_store.similarity_search_with_relevance_scores(
         question,
         k=candidate_k,
