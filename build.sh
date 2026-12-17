@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Render build script — runs on every deploy
-set -o errexit
+set -euo pipefail
 
-pip install -r requirements.txt
-
-python manage.py collectstatic --no-input
-python manage.py migrate --run-syncdb
+python -m pip install -r requirements.txt
+python -m pip check
+python manage.py check
+python manage.py collectstatic --noinput

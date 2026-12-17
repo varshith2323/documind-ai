@@ -1,8 +1,19 @@
 from django.contrib import admin
+from django.db import connection
+from django.http import JsonResponse
 from django.urls import path
 from chatbot import views
 
+
+def health(request):
+    """Verify Django and SQLite without calling Gemini or loading Chroma."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1")
+    return JsonResponse({"status": "ok"})
+
+
 urlpatterns = [
+    path("health/", health, name="health"),
     path("admin/", admin.site.urls),
     path("", views.home, name="home"),
     path("ask/", views.ask_question, name="ask_question"),

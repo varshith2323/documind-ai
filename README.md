@@ -130,6 +130,42 @@ http://127.0.0.1:8000/
 
 ---
 
+## Deploy on Render
+
+Use a **Python 3 Web Service** with the repository root as the working directory.
+Render can read [render.yaml](render.yaml) through a Blueprint. For an existing
+manually configured service, set these values in the dashboard before redeploying.
+
+| Setting | Value |
+| --- | --- |
+| Build command | `bash build.sh` |
+| Start command | `bash start.sh` |
+| Health check path | `/health/` |
+| Python version | Remove any old `PYTHON_VERSION` override to use `.python-version` (3.13). |
+| `GEMINI_API_KEY` | Set the key in Environment. It needs access to the embedding and chat models. |
+| `DJANGO_SECRET_KEY` | Keep a stable random secret. A new Blueprint generates one. |
+
+For a manually configured service without a Django secret, run
+`.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(64))"`
+in PowerShell and paste the output into Render's Environment settings. Keep both
+secrets out of Git. Render provides the port and public hostname automatically.
+
+**Storage:** Use one instance. For durable storage, attach a
+[Render persistent disk](https://render.com/docs/disks) at `/var/data` and set
+`DOCUMIND_DATA_DIR=/var/data` before the first deployment. The mount must exist
+at runtime. Migrations run on startup and create the SQLite database there.
+Uploads and the Chroma index use the same directory. Without a disk, accounts,
+chat history, uploads and the index can disappear on restart, redeploy or free
+service spin-down. A fresh deployment starts empty. Local data is excluded from Git.
+
+**Verification:** Visit `/health/` and expect HTTP 200. Register a test account,
+upload `sample_handbook.pdf`, ask about annual leave and check the source citation.
+Health checks skip Gemini. Use only public test documents on a shared deployment
+because the current retriever searches a shared document collection.
+
+Run `python manage.py test chatbot` locally to test the upload and retrieval flow
+with simulated Gemini responses.
+
 ## 📖 How to Use
 
 1. **Upload a PDF**:
@@ -143,7 +179,7 @@ http://127.0.0.1:8000/
    - Verified answers display expandable **"Relevant Sources"** cards showing the exact document name, page number, and source passage excerpt.
 4. **Sign In & Save History**:
    - Click **"Sign In / Register"** in the lower sidebar.
-   - Register a new account or sign in to keep all uploaded documents and chat conversations permanently saved to your user profile.
+   - Register a new account or sign in to save chat conversations to your profile. Storage lifetime depends on the deployment.
 5. **Manage Conversations**:
    - Click **"+ New Conversation"** to start a fresh thread.
    - Click any conversation title in the sidebar to review past discussions.
@@ -181,4 +217,3 @@ http://127.0.0.1:8000/
 
 ## 📄 License
 This project is licensed under the MIT License.
-

@@ -12,10 +12,7 @@ from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods, require_POST, require_GET
 
-from chatbot.document_processor import process_pdf
 from chatbot.models import UploadedDocument, ChatSession, ChatMessage
-from chatbot.rag_pipeline import generate_answer
-from chatbot.vector_store import create_vector_store, document_already_indexed
 
 logger = logging.getLogger(__name__)
 
@@ -349,6 +346,8 @@ def ask_question(request):
         )
 
         # Run RAG retrieval & generation
+        from chatbot.rag_pipeline import generate_answer
+
         result = generate_answer(question)
 
         # Record assistant response in DB
@@ -420,6 +419,9 @@ def upload_document(request):
     file_path = os.path.join(upload_dir, stored_name)
 
     try:
+        from chatbot.document_processor import process_pdf
+        from chatbot.vector_store import create_vector_store, document_already_indexed
+
         with open(file_path, "wb+") as destination:
             for block in uploaded_file.chunks():
                 destination.write(block)

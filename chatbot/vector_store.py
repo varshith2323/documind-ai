@@ -1,78 +1,24 @@
-import hashlib
-import logging
-import os
 import time
 import uuid
+
 from django.conf import settings
-from dotenv import load_dotenv
 from langchain_chroma import Chroma
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
-# Load .env from workspace
-load_dotenv()
-
-# Also load from Render's Secret Files mount (/etc/secrets/) if present
-if os.path.isdir("/etc/secrets"):
-    for fname in os.listdir("/etc/secrets"):
-        fpath = os.path.join("/etc/secrets", fname)
-        if os.path.isfile(fpath):
-            load_dotenv(fpath)
-
-logger = logging.getLogger(__name__)
-
-# Store our vector database inside the project directory.
-VECTOR_STORE_PATH = "chroma_db"
 COLLECTION_NAME = "documind_documents"
 
 
 def get_api_key():
-    """Retrieve and sanitize the Gemini API key from environment variables.
-    Handles case-insensitivity, leading/trailing whitespace in key or value, surrounding quotes,
-    and checks Django settings and Render secret files.
-    """
-    # 0. Check Django settings
-    settings_key = getattr(settings, "GEMINI_API_KEY", None)
-    if settings_key and str(settings_key).strip().strip("'\""):
-        return str(settings_key).strip().strip("'\"")
-
-    # 1. Exact match checks
-    for key_name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_API_KEY", "GEMINI_KEY", "API_KEY"):
-        val = os.getenv(key_name)
-        if val:
-            clean = val.strip().strip("'\"")
-            if clean:
-                return clean
-
-    # 2. Case-insensitive and whitespace-trimmed search across all environment variables
-    for k, v in os.environ.items():
-        clean_k = k.strip().upper()
-        if clean_k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_API_KEY", "GEMINI_KEY", "API_KEY"):
-            if v and v.strip().strip("'\""):
-                return v.strip().strip("'\"")
-        if ("GEMINI" in clean_k and "KEY" in clean_k) or ("GOOGLE" in clean_k and "KEY" in clean_k):
-            if v and v.strip().strip("'\""):
-                return v.strip().strip("'\"")
-
-    # Visible keys to help diagnosis
-    visible_keys = [k for k in os.environ.keys() if not k.startswith("_") and "PATH" not in k]
-    logger.warning("No Gemini API key found. Visible environment variables: %s", visible_keys)
-    return None
+    if not settings.GEMINI_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY is missing.")
+    return settings.GEMINI_API_KEY
 
 
 def get_embeddings():
     """Create the Gemini embedding model."""
-    api_key = get_api_key()
-
-    if not api_key:
-        visible_keys = [k for k in os.environ.keys() if any(w in k.upper() for w in ("GEMINI", "GOOGLE", "API", "KEY", "RENDER", "SECRET"))]
-        raise RuntimeError(
-            f"GEMINI_API_KEY not found in Render environment. (Detected keys: {visible_keys}). "
-            "Please ensure Key is GEMINI_API_KEY in Render Dashboard -> Environment."
-        )
-
     return GoogleGenerativeAIEmbeddings(
         model="gemini-embedding-001",
-        google_api_key=api_key,
+        google_api_key=get_api_key(),
     )
 
 
@@ -81,7 +27,7 @@ def document_already_indexed(file_hash):
     vector_store = Chroma(
         collection_name=COLLECTION_NAME,
         embedding_function=get_embeddings(),
-        persist_directory=VECTOR_STORE_PATH,
+        persist_directory=str(settings.CHROMA_DIR),
     )
 
     results = vector_store.get(
@@ -111,7 +57,7 @@ def create_vector_store(chunks, source_name="unknown", file_hash=None):
     vector_store = Chroma(
         collection_name=COLLECTION_NAME,
         embedding_function=embeddings,
-        persist_directory=VECTOR_STORE_PATH,
+        persist_directory=str(settings.CHROMA_DIR),
     )
 
     document_ids = []
@@ -159,7 +105,7 @@ def search_documents(question, k=3):
     vector_store = Chroma(
         collection_name=COLLECTION_NAME,
         embedding_function=embeddings,
-        persist_directory=VECTOR_STORE_PATH,
+        persist_directory=str(settings.CHROMA_DIR),
     )
 
     # Search with relevance scores, asking for extra candidates to allow filtering
